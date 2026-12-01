@@ -12,3 +12,4 @@ __pycache__/
 .render/
 error-logs.txt
 audit-logs.txt
+reference docs/
