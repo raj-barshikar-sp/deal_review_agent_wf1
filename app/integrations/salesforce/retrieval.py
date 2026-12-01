@@ -1,9 +1,11 @@
 """Find a quote's PDFs in Salesforce and save them to downloaded_docs."""
 
 import asyncio
+from pathlib import Path
 
 from app.config import DOWNLOAD_DIR
 from app.core.env import load_env
+from app.core.log import audit
 
 from .auth import pdf_access_token
 from .client import download_version, log, rest_query
@@ -22,6 +24,7 @@ async def retrieve_documents(quote, verbose=False):
     """Find the quote PDFs and save them in downloaded_docs."""
     load_env()
     quote = quote_id(quote)
+    audit("PDF retrieval: started for quote %s", quote)
     log(verbose, "Quote " + quote)
     log(verbose, "Directory " + str(DOWNLOAD_DIR.resolve()))
     report = {
@@ -50,6 +53,7 @@ async def retrieve_documents(quote, verbose=False):
         document = link_document(record)
         kinds = matching_kinds(document["title"])
         log(verbose, f"File {document['title']!r} -> {', '.join(kinds) or 'ignored'}")
+        audit("PDF retrieval: quote file %r classified as %s", document["title"], ", ".join(kinds) or "ignored")
     candidates = choose_documents(quote_links)
     if account_id:
         agreements = await asyncio.to_thread(rest_query, agreements_query(account_id), verbose, pdf_access_token)
@@ -60,6 +64,7 @@ async def retrieve_documents(quote, verbose=False):
                 log(verbose, f"Agreement skipped {agreement_name}")
                 continue
             log(verbose, f"Agreement {agreement_name}")
+            audit("PDF retrieval: checking agreement %s for files", agreement_name)
             linked = await asyncio.to_thread(rest_query, content_links_query(agreement_id), verbose, pdf_access_token)
             for record in linked:
                 document = link_document(record)
@@ -82,10 +87,12 @@ async def retrieve_documents(quote, verbose=False):
                     continue
                 seen_pairs.add(pair)
                 log(verbose, f"Download {kind}: {document['title']}")
+                audit("PDF retrieval: selected %s -> %r", kind, document["title"])
                 selected.append((kind, document))
             continue
         if len(matches) == 1:
             log(verbose, f"Download {kind}: {matches[0]['title']}")
+            audit("PDF retrieval: selected %s -> %r", kind, matches[0]["title"])
             selected.append((kind, matches[0]))
         elif len(matches) > 1:
             report["documents"][kind] = {
@@ -93,8 +100,10 @@ async def retrieve_documents(quote, verbose=False):
                 "matches": [item["title"] for item in matches],
             }
             log(verbose, f"Ambiguous {kind}: {report['documents'][kind]['matches']}")
+            audit("PDF retrieval: %s is ambiguous (%s matches), skipped", kind, len(matches), level="warning")
         else:
             log(verbose, f"Missing {kind}")
+            audit("PDF retrieval: no %s found", kind, level="warning")
     unique = []
     seen_versions = set()
     for _, document in selected:
@@ -117,6 +126,7 @@ async def retrieve_documents(quote, verbose=False):
         if isinstance(downloaded, Exception):
             errors.setdefault(kind, str(downloaded))
             log(verbose, f"Failed {kind}: {downloaded}")
+            audit("PDF retrieval: download of %s failed", kind, level="error")
             continue
         ready.append((kind, {**document, "data": downloaded}))
     if ready:
@@ -138,6 +148,7 @@ async def retrieve_documents(quote, verbose=False):
             path = path_by_version[document["version_id"]]
             found[kind].append((document, path))
             log(verbose, f"Saved {kind}: {path}")
+            audit("PDF retrieval: saved %s as %s", kind, Path(path).name)
         for kind, items in found.items():
             if not items:
                 if kind in errors:
@@ -158,7 +169,9 @@ async def retrieve_documents(quote, verbose=False):
                 }
         found_kinds = {kind for kind, items in found.items() if items}
         report["status"] = "success" if found_kinds == set(DOCUMENT_KINDS) else "partial"
+        audit("PDF retrieval: finished with status %s", report["status"])
         return report
     report["error_message"] = "No requested PDFs were retrieved."
+    audit("PDF retrieval: no requested PDFs were retrieved", level="error")
     log(verbose, report["error_message"])
     return report

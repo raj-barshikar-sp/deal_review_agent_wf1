@@ -1,0 +1,22 @@
+# What `gcloud builds submit` / `gcloud run deploy --source` uploads to Google Cloud.
+# Secrets and local data must never leave this machine.
+#!include:.gitignore
+
+.git
+.env
+.env.*
+!.env.example
+certs/
+screenshots/
+downloaded_docs/
+audit-logs.txt
+cookie.json
+.venv/
+.cursor/
+.render/
+.pytest_cache/
+__pycache__/
+docs/
+tests/
+reference docs/
+salesforce_metadata/

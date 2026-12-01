@@ -7,7 +7,7 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException
 
 from app.core.limits import RateLimit
-from app.core.log import public_error
+from app.core.log import audit, public_error
 from app.integrations import sharepoint
 from app.integrations.salesforce import fetch_quote_lines
 from app.integrations.salesforce.screenshot import capture
@@ -25,6 +25,7 @@ BROWSER_WAIT_SECONDS = 120
 
 @router.post("/quote-lines-drs", dependencies=[Depends(limit)])
 def quote_lines_drs(quote: Quote) -> QuoteLinesResult:
+    audit("Workflow 1 request: quote lines, screenshot and DRS for quote %s", quote.quote_number)
     try:
         records = fetch_quote_lines(quote.quote_number)
     except (RuntimeError, ValueError) as exc:
@@ -50,6 +51,7 @@ def quote_lines_drs(quote: Quote) -> QuoteLinesResult:
         if not remote_url():
             _browser_lock.release()
     png = Path(shot["path"]).read_bytes()
+    audit("Workflow 1: %s quote line(s) and screenshot ready for quote %s", len(records), quote.quote_number)
     return QuoteLinesResult(
         quote_number=quote.quote_number,
         record_count=len(records),
@@ -69,6 +71,9 @@ def _publish_drs(records: list, png: bytes, report_url: str) -> dict:
     if not records:
         return {"status": "skipped", "reason": "quote has no lines"}
     try:
-        return drs.publish(records, png, report_url)
+        result = drs.publish(records, png, report_url)
+        audit("Workflow 1 complete: DRS %s", result.get("status"))
+        return result
     except Exception as exc:  # noqa: BLE001 - the lines and screenshot are still returned
+        audit("Workflow 1: DRS update failed", level="error")
         return {"status": "error", "error_message": public_error(exc, "DRS update failed")}

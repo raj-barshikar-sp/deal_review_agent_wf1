@@ -5,6 +5,8 @@ import os
 import urllib.parse
 import urllib.request
 
+from app.core.log import audit
+
 from ..http import api_version, read_response
 from ..soql import soql_literal
 from .session import lightning_origin
@@ -48,6 +50,7 @@ def report_page_url(quote, instance, token):
     explicit = os.environ.get("SALESFORCE_SCREENSHOT_URL", "").strip()
     if explicit:
         url = explicit.format(quote=urllib.parse.quote(quote))
+        audit("Report page: using configured URL for quote %s", quote)
         return url, "/lightning/r/Report/" in url
     report_id = os.environ.get("SALESFORCE_QUOTE_LINES_REPORT_ID", "").strip()
     if not report_id:
@@ -56,6 +59,7 @@ def report_page_url(quote, instance, token):
             report_id = _report_id(instance, token, "Name", name)
         else:
             report_id = _report_id(instance, token, "DeveloperName", REPORT_DEVELOPER_NAME)
+    audit("Report page: resolved report %s for quote %s", report_id, quote)
     url = (
         origin
         + "/lightning/r/Report/"

@@ -8,6 +8,7 @@ import urllib.parse
 import urllib.request
 
 from app.core.env import setting
+from app.core.log import audit
 from app.core.http import ssl_context
 
 GRAPH_URL = "https://graph.microsoft.com/v1.0"
@@ -89,6 +90,7 @@ def access_token() -> str:
         raise SharePointError(
             f"Microsoft token request HTTP {status}: {body.get('error_description') or body.get('error') or ''}"[:300]
         )
+    audit("SharePoint auth: Microsoft Graph token issued")
     with _lock:
         _token = body["access_token"]
         _deadline = time.time() + int(body.get("expires_in") or 3600) - 120

@@ -3,7 +3,7 @@
 import os
 
 from app.core.env import load_env
-from app.core.log import logger
+from app.core.log import audit
 
 from .http import form_post, instance_url
 
@@ -40,12 +40,12 @@ def pdf_access_token(force=False):
     client_secret = os.environ.get("SALESFORCE_CLIENT_SECRET", "").strip()
     if not client_id or not client_secret:
         raise RuntimeError("Set SALESFORCE_CLIENT_ID and SALESFORCE_CLIENT_SECRET in .env")
-    logger.info("salesforce pdf token minted")
+    audit("Salesforce auth: client-credentials token requested for PDF retrieval")
     return _mint(client_id, client_secret)
 
 
 def access_token(force=False):
     """Mint a fresh token on every call (`force` is accepted for compatibility)."""
     load_env()
-    logger.info("salesforce token minted")
+    audit("Salesforce auth: client-credentials token requested for data access")
     return _mint(*_client())

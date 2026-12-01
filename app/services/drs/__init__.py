@@ -3,7 +3,7 @@
 import re
 from datetime import date
 
-from app.core.log import logger
+from app.core.log import audit
 from app.integrations import sharepoint
 from app.integrations.sharepoint.client import list_children, download, root_segments, upload_file
 from app.integrations.sharepoint.layout import clean_name
@@ -32,18 +32,20 @@ def publish(records: list, png: bytes, report_url: str = "", today: date | None 
     today = today or date.today()
     customer = account_name(records)
     start = order_start(records)
+    audit("DRS: updating workbook with %s quote line(s) and screenshot", len(records))
     if not customer or not start:
         raise ValueError("quote lines have no account name or effective start date")
+    audit("DRS: looking for %s workbook for order start %s", customer, start)
     found = _find_existing(customer, start)
     if found:
         segments, item = found
         content = patch(download(item), records, png)
         url = upload_file(segments, item["name"], content)
-        logger.info("drs updated %s", item["name"])
+        audit("DRS: updated SF Quote Extract tab in %s (%s quote line(s))", item["name"], len(records))
         return {"status": "updated", "file": item["name"], "folder": "/".join(segments), "url": url}
     segments = sharepoint.folder_segments("/".join(root_segments()), customer, today)
     sharepoint.ensure_folder(segments, existing=len(root_segments()))
     name = sharepoint.drs_name(today, customer, start)
     url = upload_file(segments, name, build(records, png, report_url))
-    logger.info("drs created %s", name)
+    audit("DRS: created new workbook %s (%s quote line(s))", name, len(records))
     return {"status": "created", "file": name, "folder": "/".join(segments), "url": url}

@@ -5,7 +5,7 @@ import asyncio
 from fastapi import APIRouter, Depends, HTTPException
 
 from app.core.limits import RateLimit
-from app.core.log import clean, logger, public_error
+from app.core.log import audit, clean, logger, public_error
 from app.integrations import asana, sharepoint
 from app.integrations.salesforce import DOCUMENT_KINDS, retrieve_documents
 from app.schemas import CreatedPurchaseTask, Email
@@ -23,7 +23,7 @@ async def purchase_acknowledge(email: Email) -> CreatedPurchaseTask:
     except ValueError as exc:
         logger.info("purchase-acknowledge rejected: %s", clean(exc))
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    logger.info("purchase-acknowledge %s %s", task.quote_number, clean(task.task_name))
+    audit("Purchase acknowledgement received: quote %s, customer %s", task.quote_number, clean(task.task_name))
     created, documents = await asyncio.gather(
         asyncio.to_thread(asana.create_task, task),
         retrieve_documents(task.quote_number, verbose=True),
@@ -50,6 +50,7 @@ async def purchase_acknowledge(email: Email) -> CreatedPurchaseTask:
             task.quote_number, documents.get("status"), parts, clean(error),
         )
     documents["sharepoint"] = await _upload(documents)
+    audit("Purchase acknowledgement: SharePoint upload %s", documents["sharepoint"].get("status"))
     if isinstance(created, Exception):
         status = created.status if isinstance(created, asana.AsanaError) else 502
         raise HTTPException(

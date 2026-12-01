@@ -4,7 +4,7 @@ import json
 import urllib.parse
 import urllib.request
 
-from app.core.log import clean, logger
+from app.core.log import audit, clean, logger
 
 from .auth import access_token
 from .error_log import log_salesforce_error
@@ -37,6 +37,7 @@ def rest_query(query, verbose=False, token_fn=access_token):
     """Run SOQL through /services/data/query and follow nextRecordsUrl."""
     url = instance_url() + "/services/data/" + api_version() + "/query?q=" + urllib.parse.quote(query)
     log(verbose, "SOQL " + query)
+    audit("Salesforce query: %s", clean(query, 400))
     records = []
     while url:
         raw, _content_type = get(url, verbose, token_fn=token_fn)
@@ -53,6 +54,7 @@ def rest_query(query, verbose=False, token_fn=access_token):
         if not next_url:
             break
         url = next_url if next_url.startswith("https://") else instance_url() + next_url
+    audit("Salesforce query: returned %s record(s)", len(records))
     return records
 
 
@@ -65,6 +67,7 @@ def download_version(version_id, verbose=False, token_fn=access_token):
         + urllib.parse.quote(version_id, safe="")
         + "/VersionData"
     )
+    audit("Salesforce download: file version %s", version_id)
     data, content_type = get(url, verbose, token_fn=token_fn)
     if not data.startswith(b"%PDF"):
         log_salesforce_error(f"ContentVersion {version_id} not a PDF", url, 200, content_type, data)
