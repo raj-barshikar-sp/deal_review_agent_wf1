@@ -5,7 +5,7 @@ A small FastAPI service that supports SailPoint deal review. It does two jobs:
 1. **Purchase acknowledgement** (`POST /purchase-acknowledge`). It reads a "Purchase Acknowledgement" email, creates a task in the Asana *Deal Review Tracker*, and downloads the quote's PDFs from Salesforce (purchase order, fully executed quote, transaction approval form, master agreement).
 2. **Quote lines** (`POST /quote-lines-drs`). It fetches a quote's lines from Salesforce and takes a time-stamped screenshot of the Salesforce *Quote Lines* report.
 
-A single-page front end is served at `/`.
+A single-page front end is served at `/` (quote lines). Purchase acknowledgement emails are not typed in any more: a separate poller, `python -m app.poller`, reads the shared mailbox and POSTs each matching email to `/purchase-acknowledge`. See [Shared mailbox](#shared-mailbox).
 
 ## Project layout
 
@@ -13,6 +13,7 @@ A single-page front end is served at `/`.
 .
 ├── app/                         Application package
 │   ├── main.py                  App factory, same-origin guard, uvicorn entry point
+│   ├── poller.py                Shared-mailbox poller entry point (python -m app.poller)
 │   ├── config.py                Paths (.env, downloads, screenshots, certs) and server settings
 │   ├── schemas.py               Pydantic request/response models
 │   ├── routes/                  HTTP layer only: parse, call a service, map errors to HTTP
@@ -22,9 +23,11 @@ A single-page front end is served at `/`.
 │   │   └── quote_lines.py       POST /quote-lines-drs
 │   ├── services/                Business logic that is not tied to one external system
 │   │   ├── purchase.py          Parse the email subject/body into a task
+│   │   ├── mailbox.py           Classify mailbox mail by subject, POST matches to /purchase-acknowledge
 │   │   └── files.py             Which local files /files may serve
 │   ├── integrations/
 │   │   ├── asana/               errors, settings, http, auth (OAuth + token cache), client, tasks
+│   │   ├── mailbox/             Shared mailbox over Microsoft Graph: app-only token, read inbox since a time
 │   │   └── salesforce/
 │   │       ├── constants.py     Document kinds, API version, token skew
 │   │       ├── soql.py          SOQL builders and quote-ID validation
@@ -80,6 +83,24 @@ Run these from the repo root. They call real Salesforce.
 python -m scripts.fetch_quote_lines Q-127182
 SCREENSHOT_TEST_QUOTE=Q-127182 python -m scripts.screenshot_smoke
 ```
+
+### Shared mailbox
+
+The poller runs next to the server, not inside it, and calls the server's existing `/purchase-acknowledge`.
+
+```bash
+PORT=3000 python -m app.main     # the server
+python -m app.poller             # the mailbox reader, in a second terminal
+python -m app.poller --once      # a single pass (cron / scheduler)
+```
+
+**What it does.** Every `MAILBOX_POLL_SECONDS` (default 60) it reads the mailbox's Inbox for mail received since its last pass, oldest first. A message is a purchase acknowledgement when its subject (trimmed) **ends with** ` - Purchase Acknowledgement for SailPoint Offerings`, has a non-empty account name before that, and does not start with `RE:`, `FW:` or `FWD:`. That is the same rule the handler enforces. Only those messages are POSTed, as `{"subject", "body"}` with the body as plain text. Everything else is ignored. The sender is not checked, and the match is case-sensitive.
+
+**No duplicates.** The handler creates a new Asana task on every call, so the poller records what it has sent in `mailbox_state.json` (git-ignored) and never sends the same message twice. The first ever pass starts at "now": the existing inbox backlog is not turned into tasks. Delete the file to start over from "now".
+
+**Outcomes.** 2xx: sent. 4xx (for example 422 because the body has no or several quote numbers): logged as an error and not retried. 429, 5xx or the server being down: retried on the next polls, up to 3 attempts. No answer within 5 minutes: not retried, because the task may already exist. Everything goes to the audit log (`audit-logs.txt` and stdout) with the subject and status, never the body.
+
+**Entra setup.** An app registration with the `Mail.Read` **application** permission, admin-consented, ideally limited to this one mailbox with an Application Access Policy. Set the `MAILBOX_*` values below. The reader uses the client-credentials flow, so no user signs in.
 
 ### Docker
 
@@ -138,6 +159,15 @@ Settings come from the process environment, or from a git-ignored `.env` in the 
 | `SALESFORCE_QUOTE_LINES_REPORT_ID` / `_REPORT_NAME` / `SALESFORCE_SCREENSHOT_URL` | Optional ways to point at the report. The default is the `Quote_Lines` report by developer name. |
 
 Setup details are in [docs/salesforce-screenshot-setup.md](docs/salesforce-screenshot-setup.md).
+
+**Shared mailbox (Microsoft Graph, read by `python -m app.poller`)**
+
+| Variable | Notes |
+| --- | --- |
+| `MAILBOX_TENANT_ID`, `MAILBOX_CLIENT_ID`, `MAILBOX_CLIENT_SECRET` | The Entra app with `Mail.Read` (application) |
+| `MAILBOX_ADDRESS` | The shared mailbox, for example `deals@your-domain.com` |
+| `PURCHASE_ACK_URL` | Where matches are POSTed. Default `http://127.0.0.1:$PORT/purchase-acknowledge`, so set it (or `PORT`) when the server is not on 8000 |
+| `MAILBOX_POLL_SECONDS` | Default `60`, minimum `10` |
 
 **Asana**
 

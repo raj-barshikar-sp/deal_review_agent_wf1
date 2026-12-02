@@ -12,4 +12,6 @@ __pycache__/
 .render/
 error-logs.txt
 audit-logs.txt
+mailbox_state.json
+mailbox_state.tmp
 reference docs/
