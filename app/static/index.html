@@ -186,17 +186,6 @@
   </header>
   <main class="panes">
   <section class="pane">
-    <h1>Purchase acknowledgement</h1>
-    <label>Subject <input id="subject" autocomplete="off"></label>
-    <label>Body <textarea id="body"></textarea></label>
-    <div class="actions">
-      <button class="action secondary" id="ack-fill" type="button">Autofill email</button>
-      <button class="action" id="ack-button" type="button">Send purchase acknowledgement</button>
-    </div>
-    <p class="status" id="ack-status"></p>
-    <ol class="flow" id="ack-flow" aria-label="Purchase acknowledgement progress"></ol>
-  </section>
-  <section class="pane">
     <h1>Quote lines</h1>
     <label>Quote number <input id="quote" autocomplete="off" placeholder="Q-123456"></label>
     <button class="action" id="quote-button" type="button">Fetch quote lines</button>
@@ -219,12 +208,6 @@
   <script src="config.js"></script>
   <script>
     const API = window.API_BASE || (location.origin.startsWith("http") ? location.origin : "");
-    const KINDS = [
-      ["purchase_order", "Purchase order"],
-      ["fully_executed_quote", "Fully executed quote"],
-      ["transaction_approval_form", "Transaction approval form"],
-      ["master_agreement", "Master agreement"],
-    ];
 
     function errorText(data) {
       const detail = data && data.detail;
@@ -448,92 +431,12 @@
       });
     }
 
-    const ACK_STEPS = [
-      "Read purchase acknowledgement email",
-      "Create Asana task",
-      "Retrieve documents from Salesforce",
-      "Upload documents to SharePoint",
-    ];
     const QUOTE_STEPS = [
       "Fetch quote lines from Salesforce",
       "Capture report screenshot",
       "Update Deal Review Sheet in SharePoint",
     ];
-    const ACK_DELAYS = [900, 4000, 12000];
     const QUOTE_DELAYS = [2500, 45000];
-
-    function ackOutcomes(result, payload) {
-      const docs = payload.documents || null;
-      const failure = errorText(result.data);
-      const outcomes = [];
-      outcomes.push(
-        payload.task_name
-          ? { state: "done", note: payload.task_name }
-          : { state: "error", note: failure || "Email was not accepted." }
-      );
-      if (!payload.task_name) {
-        outcomes.push({ state: "skipped", note: "Not run" });
-      } else if (payload.asana_gid) {
-        outcomes.push({
-          state: "done",
-          note: payload.asana_url ? "Task created" : "",
-          url: payload.asana_url,
-          urlText: "Open task in Asana",
-          open: () => ({
-            title: "Asana task " + payload.task_name,
-            records: [{
-              task_name: payload.task_name,
-              description: payload.description,
-              delivery_date: payload.delivery_date,
-              period: payload.period,
-              quote_number: payload.quote_number,
-              asana_url: payload.asana_url || "",
-            }],
-          }),
-        });
-      } else {
-        outcomes.push({ state: "error", note: failure || "Asana task was not created." });
-      }
-      if (!docs) {
-        outcomes.push({ state: "skipped", note: "Not run" });
-      } else {
-        const found = docs.documents || {};
-        const subs = [];
-        let count = 0;
-        for (const [key, label] of KINDS) {
-          const item = found[key] || { status: "missing" };
-          const paths = item.path ? [item.path] : item.paths || [];
-          const titles = item.title ? [item.title] : item.titles || [];
-          if (item.status !== "found" || !paths.length) {
-            subs.push({ ok: false, label: label + " — " + (item.status || "missing") });
-            continue;
-          }
-          paths.forEach((path, index) => {
-            count += 1;
-            const title = titles[index] || label;
-            subs.push({ ok: true, label: title, open: () => ({ title, path }) });
-          });
-        }
-        outcomes.push(
-          count
-            ? { state: "done", note: count + " document" + (count === 1 ? "" : "s") + " found", subs }
-            : { state: "error", note: docs.error_message || "No documents were retrieved.", subs }
-        );
-      }
-      const sp = docs && docs.sharepoint;
-      if (!sp) outcomes.push({ state: "skipped", note: "Not run" });
-      else if (sp.status === "uploaded") {
-        outcomes.push({
-          state: "done",
-          note: sp.folder || "",
-          subs: Object.keys(sp.files || {}).map((name) => ({ ok: true, label: name, url: sp.files[name] })),
-          url: sp.folder_url,
-          urlText: "Open SharePoint folder",
-        });
-      } else if (sp.status === "skipped") outcomes.push({ state: "skipped", note: sp.reason || "Skipped" });
-      else outcomes.push({ state: "error", note: sp.error_message || "Upload failed." });
-      return outcomes;
-    }
 
     function quoteOutcomes(result, payload) {
       const records = payload.records || [];
@@ -575,7 +478,6 @@
       return outcomes;
     }
 
-    buildFlow(document.getElementById("ack-flow"), ACK_STEPS);
     buildFlow(document.getElementById("quote-flow"), QUOTE_STEPS);
 
     async function post(url, body) {
@@ -587,19 +489,6 @@
       const data = await response.json().catch(() => ({}));
       return { ok: response.ok, data };
     }
-
-    document.getElementById("ack-fill").addEventListener("click", () => {
-      document.getElementById("subject").value = "Test - Purchase Acknowledgement for SailPoint Offerings";
-      document.getElementById("body").value = [
-        "Hello,",
-        "",
-        "This is a purchase acknowledgement for the Test account.",
-        "The signed quote is Q-127182. The purchase order, transaction approval form, and master agreement are attached.",
-        "",
-        "Regards,",
-        "SailPoint Revenue Operations",
-      ].join("\n");
-    });
 
     async function runFlow({ button, status, container, titles, delays, call, outcomesFor }) {
       button.disabled = true;
@@ -622,21 +511,6 @@
         button.disabled = false;
       }
     }
-
-    document.getElementById("ack-button").addEventListener("click", () =>
-      runFlow({
-        button: document.getElementById("ack-button"),
-        status: document.getElementById("ack-status"),
-        container: document.getElementById("ack-flow"),
-        titles: ACK_STEPS,
-        delays: ACK_DELAYS,
-        call: () => post(API + "/purchase-acknowledge", {
-          subject: document.getElementById("subject").value,
-          body: document.getElementById("body").value,
-        }),
-        outcomesFor: ackOutcomes,
-      })
-    );
 
     document.getElementById("quote-button").addEventListener("click", () =>
       runFlow({
