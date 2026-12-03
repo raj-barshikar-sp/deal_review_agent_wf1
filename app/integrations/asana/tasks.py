@@ -4,6 +4,8 @@ import time
 from datetime import date
 from typing import Protocol
 
+from app.core.log import audit
+
 from .client import get, request
 from .errors import AsanaError
 from .settings import PROJECT_NAME
@@ -24,6 +26,7 @@ class CreatedTask:
 
 
 def create_task(task: DealTask) -> CreatedTask:
+    audit("Asana: creating Deal Review task for quote %s", task.quote_number)
     project_gid = find_project_gid()
     settings = get(
         f"/projects/{project_gid}/custom_field_settings",
@@ -55,6 +58,7 @@ def create_task(task: DealTask) -> CreatedTask:
     )["data"]
     gid = str(created["gid"])
     url = str(created.get("permalink_url") or f"https://app.asana.com/0/{project_gid}/{gid}")
+    audit("Asana: task %s created in the Deal Review Tracker", gid)
     return CreatedTask(gid, url)
 
 

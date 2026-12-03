@@ -1,0 +1,8 @@
+# Builds the TEST image (Dockerfile.testenv) in Google Cloud Build, so no local Docker is needed.
+# Usage: gcloud builds submit --config cloudbuild.testenv.yaml --substitutions _IMAGE=<registry path> .
+steps:
+  - name: gcr.io/cloud-builders/docker
+    args: ["build", "-f", "Dockerfile.testenv", "-t", "${_IMAGE}", "."]
+images: ["${_IMAGE}"]
+options:
+  logging: CLOUD_LOGGING_ONLY

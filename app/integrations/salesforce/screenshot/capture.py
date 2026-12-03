@@ -10,7 +10,7 @@ from selenium.webdriver.support.ui import WebDriverWait
 
 from app.config import SCREENSHOT_DIR
 from app.core.limits import prune_old_files
-from app.core.log import clean, logger
+from app.core.log import audit, clean, logger
 
 from .browser import start_chrome, wait_for_report
 from .imaging import stamp
@@ -20,7 +20,7 @@ from .session import frontdoor_url, lightning_origin, web_token
 
 def _log_shot(taken_at, quote, path, page_url, rows):
     line = f"{taken_at} {quote} {path} {page_url} rows={rows}"
-    logger.info("screenshot %s", clean(line, 600))
+    audit("Screenshot saved: %s", clean(line, 600))
     with (SCREENSHOT_DIR / "screenshot.log").open("a", encoding="utf-8") as handle:
         handle.write(line + "\n")
 
@@ -61,6 +61,7 @@ def _save_error_shot(driver, quote):
 
 def capture(quote):
     """Open the quote's report through frontdoor and return the stamped PNG path."""
+    audit("Screenshot: started for quote %s", quote)
     token, instance = web_token()
     page_url, is_report = report_page_url(quote, instance, token)
     SCREENSHOT_DIR.mkdir(parents=True, exist_ok=True)
@@ -72,7 +73,7 @@ def capture(quote):
         driver.set_page_load_timeout(60)
         if is_report:
             driver.set_window_size(2500, 2800)
-        logger.info("salesforce frontdoor %s -> %s", instance, lightning_origin(instance))
+        audit("Navigate: logging in via frontdoor on %s, then opening %s", lightning_origin(instance), page_url)
         driver.get(frontdoor_url(instance, token, page_url))
         if is_report:
             rows = wait_for_report(driver)
@@ -82,11 +83,13 @@ def capture(quote):
             )
             time.sleep(3)
             rows = 0
+        audit("Capture: taking screenshot of the rendered report")
         taken_at = datetime.now().astimezone().strftime("%Y-%m-%d %H:%M:%S %z")
         png = driver.get_screenshot_as_png()
         landed = _proof_url(driver.current_url, page_url)
     except Exception as exc:
         debug = _save_error_shot(driver, quote)
+        audit("Screenshot: failed for quote %s (error image: %s)", quote, debug or "none", level="error")
         # Full detail stays in the server log; callers get a short message.
         logger.error("screenshot failed: %s debug=%s", clean(_redact(str(exc), token), 2000), debug)
         raise RuntimeError("Screenshot capture failed") from exc
@@ -100,6 +103,7 @@ def capture(quote):
     path = SCREENSHOT_DIR / ("quote-lines-" + quote + "-" + safe_time + ".png")
     path.write_bytes(png)
     stamp(path, taken_at, landed)
+    audit("Screenshot: stamped with capture time and source URL %s", landed)
     _log_shot(taken_at, quote, str(path), landed, rows)
     return {
         "path": str(path),

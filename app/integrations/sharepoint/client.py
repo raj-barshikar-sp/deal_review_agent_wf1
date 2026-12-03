@@ -8,7 +8,7 @@ from datetime import date
 from pathlib import Path
 
 from app.core.env import setting
-from app.core.log import logger
+from app.core.log import audit
 
 from . import graph
 from .graph import SharePointError, fail
@@ -79,7 +79,7 @@ def ensure_folder(segments: list[str], existing: int = 0) -> str:
             if status == 409:  # created by a concurrent run
                 status, item = graph.request("GET", f"/drives/{drive}/root:/{path}")
             else:
-                logger.info("sharepoint folder created: %s", "/".join(segments[:depth]))
+                audit("SharePoint: created folder %s", "/".join(segments[:depth]))
         if status >= 400 or not item:
             raise fail(f"Folder {'/'.join(segments[:depth])!r}", status, item)
         if "folder" not in item:
@@ -92,6 +92,7 @@ def upload_file(segments: list[str], name: str, data: bytes) -> str:
     """Upload (replacing any same-named file, so re-runs are safe). Returns the file webUrl."""
     drive = drive_id()
     target = _quote_path([*segments, name])
+    audit("SharePoint: uploading %s (%s bytes) to %s", name, len(data), "/".join(segments))
     if len(data) <= SIMPLE_UPLOAD_LIMIT:
         status, item = graph.request(
             "PUT",
@@ -130,6 +131,7 @@ def upload_file(segments: list[str], name: str, data: bytes) -> str:
 def list_children(segments: list[str]) -> list[dict]:
     """Items directly in a folder; [] if the folder does not exist."""
     url = f"/drives/{drive_id()}/root:/{_quote_path(segments)}:/children?$top=200"
+    audit("SharePoint: listing folder %s", "/".join(segments))
     items = []
     while url:
         status, body = graph.request("GET", url)
@@ -144,6 +146,7 @@ def list_children(segments: list[str]) -> list[dict]:
 
 def download(item: dict) -> bytes:
     """File content via its pre-authorised download URL (no bearer token)."""
+    audit("SharePoint: downloading existing file %s", item.get("name", ""))
     url = item.get("@microsoft.graph.downloadUrl")
     if not url:
         status, item = graph.request("GET", f"/drives/{drive_id()}/items/{item['id']}")
@@ -164,5 +167,4 @@ def upload_deal_documents(customer: str, files: list[str], today: date | None = 
     for path in files:
         file = Path(path)
         uploaded[file.name] = upload_file(segments, file.name, file.read_bytes())
-        logger.info("sharepoint uploaded %s", file.name)
     return {"folder": "/".join(segments), "folder_url": folder_url, "files": uploaded}

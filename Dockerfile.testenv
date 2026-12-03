@@ -1,0 +1,33 @@
+# TEST ENVIRONMENT ONLY. Same as Dockerfile, but Chrome runs as a normal (non-root) user.
+# The production Dockerfile is not touched.
+FROM python:3.12-slim-bookworm
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        chromium \
+        chromium-driver \
+        fonts-liberation \
+        tzdata \
+    && rm -rf /var/lib/apt/lists/*
+
+# A normal user with a real home folder: Chrome keeps small caches (fonts, crash data) there.
+RUN useradd --create-home --uid 10001 appuser
+
+WORKDIR /app
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt certifi
+COPY . .
+
+# The only folders the app writes to must belong to that user.
+RUN mkdir -p /app/screenshots /app/downloaded_docs \
+    && chown -R appuser:appuser /app/screenshots /app/downloaded_docs
+
+ENV CHROME_BIN=/usr/bin/chromium
+ENV CHROMEDRIVER=/usr/bin/chromedriver
+# Screenshot time stamps are shown to users in India.
+ENV TZ=Asia/Kolkata
+ENV HOME=/home/appuser
+ENV PORT=8080
+ENV HOST=0.0.0.0
+
+USER appuser
+CMD ["python", "-m", "app.main"]

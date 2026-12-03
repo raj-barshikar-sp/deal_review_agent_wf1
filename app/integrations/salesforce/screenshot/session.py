@@ -7,6 +7,7 @@ from pathlib import Path
 
 from app.config import DEFAULT_JWT_KEY_FILE
 from app.core.env import load_env
+from app.core.log import audit
 
 from ..http import form_post
 
@@ -76,6 +77,7 @@ def _screenshot_login():
 def web_token():
     """Mint a web-scoped token for the integration user. Client credentials cannot open frontdoor."""
     domain, client_id, username, private_key = _screenshot_login()
+    audit("Salesforce login: requesting web token for integration user %s on %s (JWT bearer)", username, domain)
     try:
         import jwt
     except ImportError as exc:
@@ -93,9 +95,11 @@ def web_token():
                 domain + "/services/oauth2/token",
                 {"grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer", "assertion": assertion},
             )
+            audit("Salesforce login: token issued (audience %s)", audience)
             break
         except RuntimeError as exc:
             last_error = str(exc)
+            audit("Salesforce login: audience %s rejected, trying next", audience, level="warning")
             if "invalid assertion" not in last_error.lower() and "audience" not in last_error.lower():
                 raise
     else:
