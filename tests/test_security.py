@@ -1,15 +1,12 @@
-"""Same-origin guard, file serving limits, input limits, rate limiting, cleanup."""
+"""Same-origin guard, no file serving, input limits, rate limiting, log hygiene."""
 
 import asyncio
 import json
-import os
-import time
 
-from app.core.limits import RateLimit, prune_old_files
+from app.core.limits import RateLimit
 from app.core.log import clean
 from app.main import app
 from app.schemas import Email, Quote
-from app.services.files import shared_file
 
 
 def call(method, path, headers=None, body=b"", query=b""):
@@ -77,18 +74,10 @@ def test_front_end_has_no_sniff_and_no_framing():
     assert headers[b"x-frame-options"] == b"DENY"
 
 
-def test_files_serves_only_pdf_and_png(tmp_path, monkeypatch):
-    import app.services.files as files
-
-    monkeypatch.setattr(files, "FILE_ROOTS", (tmp_path.resolve(),))
-    for name in ("a.pdf", "b.PNG", "Cookies", "screenshot.log", "Login Data"):
-        (tmp_path / name).write_bytes(b"x")
-    assert shared_file(str(tmp_path / "a.pdf")) is not None
-    assert shared_file(str(tmp_path / "b.PNG")) is not None
-    assert shared_file(str(tmp_path / "Cookies")) is None
-    assert shared_file(str(tmp_path / "screenshot.log")) is None
-    assert shared_file(str(tmp_path / "Login Data")) is None
-    assert shared_file(str(tmp_path / ".." / "a.pdf")) is None
+def test_files_route_is_gone():
+    """Nothing is stored on the server any more, so there is nothing for a /files route to serve."""
+    assert call("GET", "/files", query=b"path=/etc/passwd.pdf")[0] == 404
+    assert "/files" not in app.openapi()["paths"]
 
 
 def test_input_length_and_ascii_digits():
@@ -117,20 +106,6 @@ def test_rate_limit_blocks_after_the_limit():
         assert getattr(exc, "status_code", None) == 429
     else:
         raise AssertionError("expected 429")
-
-
-def test_prune_removes_only_old_generated_files(tmp_path, monkeypatch):
-    monkeypatch.setenv("RETENTION_DAYS", "1")
-    old_pdf, old_log, new_pdf = tmp_path / "old.pdf", tmp_path / "old.log", tmp_path / "new.pdf"
-    for item in (old_pdf, old_log, new_pdf):
-        item.write_bytes(b"x")
-    stale = time.time() - 3 * 86400
-    for item in (old_pdf, old_log):
-        os.utime(item, (stale, stale))
-    prune_old_files(tmp_path)
-    assert not old_pdf.exists()
-    assert old_log.exists()
-    assert new_pdf.exists()
 
 
 def test_log_text_cannot_forge_lines():

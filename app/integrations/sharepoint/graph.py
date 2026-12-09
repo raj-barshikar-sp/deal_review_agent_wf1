@@ -9,7 +9,7 @@ import urllib.request
 
 from app.core.env import setting
 from app.core.log import audit
-from app.core.http import ssl_context
+from app.core.http import fetch
 
 GRAPH_URL = "https://graph.microsoft.com/v1.0"
 
@@ -33,13 +33,16 @@ def configured() -> bool:
 
 
 def _send(request: urllib.request.Request, timeout: int = 60):
+    """(status, body). Transient failures are retried; see app.core.http.fetch.
+
+    Every call here is safe to send again: reads, PUTs that replace, and the POSTs that create a
+    folder (answered 409 when it already exists) or an upload session.
+    """
     try:
-        with urllib.request.urlopen(request, context=ssl_context(), timeout=timeout) as response:
-            return response.status, response.read()
-    except urllib.error.HTTPError as error:
-        return error.code, error.read()
+        status, raw, _headers = fetch(request, timeout=timeout, idempotent=True)
     except urllib.error.URLError as error:
         raise SharePointError(f"SharePoint request failed: {error.reason}") from error
+    return status, raw
 
 
 def tenant_id() -> str:

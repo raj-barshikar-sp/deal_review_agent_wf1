@@ -2,7 +2,6 @@
 
 import base64
 import threading
-from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException
 
@@ -50,14 +49,13 @@ def quote_lines_drs(quote: Quote) -> QuoteLinesResult:
     finally:
         if not remote_url():
             _browser_lock.release()
-    png = Path(shot["path"]).read_bytes()
+    png = shot["png"]
     audit("Workflow 1: %s quote line(s) and screenshot ready for quote %s", len(records), quote.quote_number)
     return QuoteLinesResult(
         quote_number=quote.quote_number,
         record_count=len(records),
         records=records,
         screenshot_taken_at=shot["taken_at"],
-        screenshot_path=shot["path"],
         screenshot_png_base64=base64.b64encode(png).decode(),
         page_url=shot["page_url"],
         drs=_publish_drs(records, png, shot["page_url"]),

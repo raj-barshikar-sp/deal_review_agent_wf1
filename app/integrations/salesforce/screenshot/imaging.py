@@ -1,5 +1,6 @@
-"""Stamp the capture time onto a screenshot."""
+"""Stamp the capture time onto a screenshot, in memory."""
 
+import io
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
@@ -32,9 +33,9 @@ def _wrap(draw, text, font, width):
     return lines or [""]
 
 
-def stamp(path, taken_at, page_url):
-    """Draw the capture time and the page URL in a bar above the screenshot."""
-    image = Image.open(path).convert("RGB")
+def stamp(png: bytes, taken_at, page_url) -> bytes:
+    """Draw the capture time and the page URL in a bar above the screenshot. PNG bytes in, PNG bytes out."""
+    image = Image.open(io.BytesIO(png)).convert("RGB")
     title_font, url_font = _font(22), _font(18)
     draw = ImageDraw.Draw(image)
     url_lines = _wrap(draw, page_url, url_font, image.width - 24)
@@ -45,4 +46,6 @@ def stamp(path, taken_at, page_url):
     draw.text((12, 8), "Screenshot taken " + taken_at, fill=(255, 255, 255), font=title_font)
     for index, line in enumerate(url_lines):
         draw.text((12, 40 + 26 * index), line, fill=(255, 255, 255), font=url_font)
-    canvas.save(path, format="PNG")
+    out = io.BytesIO()
+    canvas.save(out, format="PNG")
+    return out.getvalue()

@@ -4,7 +4,6 @@ import base64
 import hmac
 import os
 import threading
-from pathlib import Path
 
 from fastapi import APIRouter, Header, HTTPException
 
@@ -33,7 +32,6 @@ def screenshot(quote: Quote, authorization: str = Header(default="")) -> dict:
         raise HTTPException(status_code=503, detail="screenshot service is busy, try again shortly")
     try:
         shot = capture(quote.quote_number)
-        png = Path(shot["path"]).read_bytes()
     except (RuntimeError, ValueError) as exc:
         raise HTTPException(
             status_code=502, detail=public_error(exc, "Screenshot failed")
@@ -43,5 +41,5 @@ def screenshot(quote: Quote, authorization: str = Header(default="")) -> dict:
     return {
         "taken_at": shot["taken_at"],
         "page_url": shot["page_url"],
-        "png_base64": base64.b64encode(png).decode(),
+        "png_base64": base64.b64encode(shot["png"]).decode(),
     }

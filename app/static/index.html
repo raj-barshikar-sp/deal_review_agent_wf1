@@ -230,22 +230,6 @@
       preview.replaceChildren(image);
     }
 
-    function showFile(preview, path) {
-      const url = API + "/files?path=" + encodeURIComponent(path);
-      preview.replaceChildren();
-      if (/\.(png|jpe?g|webp|gif)$/i.test(path)) {
-        const image = document.createElement("img");
-        image.src = url;
-        image.alt = path;
-        preview.append(image);
-        return;
-      }
-      const frame = document.createElement("iframe");
-      frame.src = url;
-      frame.title = path;
-      preview.append(frame);
-    }
-
     function showRecords(preview, records) {
       preview.replaceChildren();
       const rows = records || [];
@@ -289,7 +273,6 @@
         if (entry.button) entry.button.setAttribute("aria-pressed", entry === item ? "true" : "false");
       }
       if (item.image) showImage(body, item.image);
-      else if (item.path) showFile(body, item.path);
       else showRecords(body, item.records);
     }
 
@@ -451,15 +434,13 @@
           : { state: "error", note: errorText(result.data) || "No quote lines were returned." }
       );
       outcomes.push(
-        payload.screenshot_path
+        payload.screenshot_png_base64
           ? {
               state: "done",
               note: payload.screenshot_taken_at || "",
               open: () => ({
                 title: "Screenshot " + (payload.screenshot_taken_at || ""),
-                ...(payload.screenshot_png_base64
-                  ? { image: "data:image/png;base64," + payload.screenshot_png_base64 }
-                  : { path: payload.screenshot_path }),
+                image: "data:image/png;base64," + payload.screenshot_png_base64,
               }),
             }
           : { state: "error", note: errorText(result.data) || "Screenshot failed." }

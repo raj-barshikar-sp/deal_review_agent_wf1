@@ -50,8 +50,7 @@ class QuoteLinesResult(BaseModel):
     record_count: int
     records: list
     screenshot_taken_at: str
-    screenshot_path: str
-    # PNG inline: Cloud Run may serve the next request from another instance.
-    screenshot_png_base64: str = ""
+    # The PNG travels inline: it is not stored on the server.
+    screenshot_png_base64: str
     page_url: str
     drs: dict = {}

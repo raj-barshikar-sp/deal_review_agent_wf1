@@ -5,7 +5,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from app.core.http import ssl_context
+from app.core.http import fetch
 
 from .errors import AsanaError
 from .settings import API_URL, TOKEN_URL
@@ -33,22 +33,22 @@ def token_request(form: dict) -> dict:
     request.add_header("Content-Type", "application/x-www-form-urlencoded")
     request.add_header("Accept", "application/json")
     try:
-        return open_request(request)
+        # An authorization code works once, so only refreshing a token is safe to send again.
+        return open_request(request, idempotent=form.get("grant_type") != "authorization_code")
     except AsanaError as exc:
         if exc.status in {400, 401}:
             raise AsanaError("Asana authorization failed. Open /asana/authorize", 401) from exc
         raise
 
 
-def open_request(request: urllib.request.Request) -> dict:
+def open_request(request: urllib.request.Request, idempotent: bool | None = None) -> dict:
+    """Transient failures are retried; a POST that creates a task is only resent when Asana did not act on it."""
     try:
-        with urllib.request.urlopen(request, timeout=30, context=ssl_context()) as response:
-            raw = response.read()
-    except urllib.error.HTTPError as exc:
-        detail = error_message(exc.read())
-        raise AsanaError(detail or f"Asana returned HTTP {exc.code}", exc.code) from exc
+        status, raw, _headers = fetch(request, timeout=30, idempotent=idempotent)
     except urllib.error.URLError as exc:
         raise AsanaError(f"Asana request failed: {exc.reason}", 502) from exc
+    if status >= 400:
+        raise AsanaError(error_message(raw) or f"Asana returned HTTP {status}", status)
     if not raw:
         return {}
     return json.loads(raw)

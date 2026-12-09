@@ -5,7 +5,6 @@ Usage: SCREENSHOT_TEST_QUOTE=Q-127182 python -m scripts.screenshot_smoke
 
 import os
 import sys
-from pathlib import Path
 
 from app.integrations.salesforce.screenshot import capture
 from app.integrations.salesforce.screenshot.report import report_page_url
@@ -21,14 +20,13 @@ def main():
     page, is_report = report_page_url(QUOTE, instance, token)
     print(f"report is_report={is_report} url={page.split('?')[0]}", flush=True)
     shot = capture(QUOTE)
-    path = Path(shot["path"])
-    data = path.read_bytes()
+    data = shot["png"]  # in memory only: nothing is saved
     if not data.startswith(b"\x89PNG"):
-        raise RuntimeError(f"screenshot is not a PNG: {path}")
+        raise RuntimeError("screenshot is not a PNG")
     if len(data) < 10000:
-        raise RuntimeError(f"screenshot looks empty ({len(data)} bytes): {path}")
+        raise RuntimeError(f"screenshot looks empty ({len(data)} bytes)")
     print(
-        f"ok {path} {len(data)} bytes taken_at={shot['taken_at']} page={shot['page_url']}",
+        f"ok {len(data)} bytes taken_at={shot['taken_at']} page={shot['page_url']}",
         flush=True,
     )
 

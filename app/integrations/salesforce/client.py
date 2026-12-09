@@ -59,14 +59,7 @@ def rest_query(query, verbose=False, token_fn=access_token):
 
 
 def download_version(version_id, verbose=False, token_fn=access_token):
-    url = (
-        instance_url()
-        + "/services/data/"
-        + api_version()
-        + "/sobjects/ContentVersion/"
-        + urllib.parse.quote(version_id, safe="")
-        + "/VersionData"
-    )
+    url = instance_url() + "/sfc/servlet.shepherd/version/download/" + urllib.parse.quote(version_id, safe="")
     audit("Salesforce download: file version %s", version_id)
     data, content_type = get(url, verbose, token_fn=token_fn)
     if not data.startswith(b"%PDF"):

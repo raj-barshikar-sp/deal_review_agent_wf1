@@ -17,12 +17,14 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt certifi
 COPY . .
 
-# The only folders the app writes to must belong to that user.
-RUN mkdir -p /app/screenshots /app/downloaded_docs \
-    && chown -R appuser:appuser /app/screenshots /app/downloaded_docs
+# PDFs and screenshots stay in memory, so no data folder is needed. Chrome's throwaway profile goes to
+# the temp folder, and the audit log falls back to stdout when /app is read-only.
 
 ENV CHROME_BIN=/usr/bin/chromium
 ENV CHROMEDRIVER=/usr/bin/chromedriver
+# This image runs as a normal user, so Chrome's own sandbox can be on. Keeping the choice inside the
+# image means a root image (the original Dockerfile) can never be started with the sandbox on by mistake.
+ENV CHROME_SANDBOX=on
 # Screenshot time stamps are shown to users in India.
 ENV TZ=Asia/Kolkata
 ENV HOME=/home/appuser

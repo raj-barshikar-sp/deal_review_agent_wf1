@@ -5,10 +5,9 @@ import threading
 import urllib.parse
 import urllib.request
 from datetime import date
-from pathlib import Path
 
 from app.core.env import setting
-from app.core.log import audit
+from app.core.log import audit, clean, logger
 
 from . import graph
 from .graph import SharePointError, fail
@@ -159,12 +158,21 @@ def download(item: dict) -> bytes:
     return raw
 
 
-def upload_deal_documents(customer: str, files: list[str], today: date | None = None) -> dict:
-    """Put each local file in <root>/<customer>/New Deals/<YYYY.MM Month>/."""
+def upload_deal_documents(customer: str, files: dict[str, bytes], today: date | None = None) -> dict:
+    """Put each file (name -> bytes) in <root>/<customer>/New Deals/<YYYY.MM Month>/.
+
+    The bytes exist only in memory, so a file that fails (after the HTTP retries) is recorded in
+    "failed" and the others are still uploaded.
+    """
     segments = folder_segments(root_path(), customer, today or date.today())
     folder_url = ensure_folder(segments, existing=len(root_segments()))
-    uploaded = {}
-    for path in files:
-        file = Path(path)
-        uploaded[file.name] = upload_file(segments, file.name, file.read_bytes())
-    return {"folder": "/".join(segments), "folder_url": folder_url, "files": uploaded}
+    uploaded: dict[str, str] = {}
+    failed: list[str] = []
+    for name, data in files.items():
+        try:
+            uploaded[name] = upload_file(segments, name, data)
+        except Exception as exc:  # noqa: BLE001 - keep uploading the remaining files
+            failed.append(name)
+            audit("SharePoint: upload of %s failed", name, level="error")
+            logger.error("SharePoint upload of %s failed: %s", clean(name), clean(exc, 500))
+    return {"folder": "/".join(segments), "folder_url": folder_url, "files": uploaded, "failed": failed}
