@@ -7,7 +7,7 @@ import urllib.parse
 import urllib.request
 
 from app.core.env import setting
-from app.core.http import ssl_context
+from app.core.http import fetch
 from app.core.log import audit
 
 GRAPH_URL = "https://graph.microsoft.com/v1.0"
@@ -28,12 +28,10 @@ def configured() -> bool:
 
 
 def _send(request: urllib.request.Request) -> tuple[int, dict]:
+    """(status, JSON body). Everything here only reads, so transient failures are retried."""
     try:
-        with urllib.request.urlopen(request, context=ssl_context(), timeout=60) as response:
-            status, raw = response.status, response.read()
-    except urllib.error.HTTPError as error:
-        status, raw = error.code, error.read()
-    except (urllib.error.URLError, TimeoutError) as error:
+        status, raw, _headers = fetch(request, timeout=60, idempotent=True)
+    except urllib.error.URLError as error:
         raise MailboxError(f"Mailbox request failed: {getattr(error, 'reason', error)}") from error
     try:
         return status, json.loads(raw.decode() or "{}")

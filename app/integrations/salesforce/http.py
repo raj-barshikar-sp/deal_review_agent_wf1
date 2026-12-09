@@ -7,7 +7,7 @@ import urllib.parse
 import urllib.request
 
 from app.core.env import load_env
-from app.core.http import ssl_context
+from app.core.http import fetch
 
 from .constants import DEFAULT_API_VERSION
 from .error_log import log_salesforce_error
@@ -21,22 +21,18 @@ def instance_url():
     return base_url
 
 
-def read_response(request):
+def read_response(request, idempotent=None):
+    """(body, status, content type). Transient failures are retried; see app.core.http.fetch."""
     url = request.full_url
     try:
-        with urllib.request.urlopen(request, context=ssl_context(), timeout=30) as response:
-            content_type = response.headers.get_content_type()
-            return response.read(), response.status, content_type
-    except urllib.error.HTTPError as error:
-        content_type = ""
-        if error.headers is not None and hasattr(error.headers, "get_content_type"):
-            content_type = error.headers.get_content_type()
-        body = error.read()
-        log_salesforce_error(f"HTTP {error.code} {request.get_method()}", url, error.code, content_type, body)
-        return body, error.code, content_type
+        status, body, headers = fetch(request, timeout=30, idempotent=idempotent)
     except urllib.error.URLError as error:
         log_salesforce_error(f"URLError {request.get_method()}", url, None, "", str(error.reason))
         raise RuntimeError(f"Salesforce request failed: {error.reason}") from error
+    content_type = headers.get_content_type() if hasattr(headers, "get_content_type") else ""
+    if status >= 400:
+        log_salesforce_error(f"HTTP {status} {request.get_method()}", url, status, content_type, body)
+    return body, status, content_type
 
 
 def form_post(url, form):
@@ -47,7 +43,8 @@ def form_post(url, form):
     )
     request.add_header("Content-Type", "application/x-www-form-urlencoded")
     request.add_header("Accept", "application/json")
-    raw, status, _content_type = read_response(request)
+    # Minting a token changes nothing in Salesforce, so it is safe to send again.
+    raw, status, _content_type = read_response(request, idempotent=True)
     try:
         body = json.loads(raw.decode())
     except json.JSONDecodeError as exc:
