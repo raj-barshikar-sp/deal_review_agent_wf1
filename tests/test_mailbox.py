@@ -56,8 +56,18 @@ def sent(monkeypatch, tmp_path):
         calls.append({"subject": subject, "body": body})
         return reply["value"]
 
+    asana = {"found": None, "error": None, "asked": []}
+    box["asana"] = asana
+
+    def lookup(quote):
+        asana["asked"].append(quote)
+        if asana["error"]:
+            raise asana["error"]
+        return asana["found"]
+
     monkeypatch.setattr(service.mailbox, "inbox_messages_since", inbox)
     monkeypatch.setattr(service, "_post", post)
+    monkeypatch.setattr(service, "find_task_by_quote", lookup)
     return box, calls, reply
 
 
@@ -175,3 +185,161 @@ def test_post_over_real_http(monkeypatch):
         server.shutdown()
         server.server_close()
     assert service._post("ok", "x") is None  # nothing listening any more
+
+
+# --- Asana check: never create a second task for a quote that already has one ---
+
+
+def test_quote_in_finds_exactly_one_quote():
+    assert service.quote_in("Signed quote Q-123456.") == "Q-123456"
+    assert service.quote_in("Q-123456 again Q-123456") == "Q-123456"
+    assert service.quote_in("Q-123456 and Q-654321") is None
+    assert service.quote_in("no quote") is None
+    assert service.quote_in("Q-1234567") is None
+
+
+def test_existing_asana_task_means_nothing_is_sent(sent):
+    box, calls, _ = sent
+    box["asana"]["found"] = {"gid": "99", "name": "Acme"}
+    box["messages"] = [message("Acme" + PA_SUFFIX)]
+    counts = service.poll_once()
+    assert (counts["matched"], counts["skipped"], counts["sent"]) == (1, 1, 0)
+    assert box["asana"]["asked"] == ["Q-123456"]
+    assert calls == []
+    service.poll_once()  # recorded as done, so Asana is not asked again
+    assert box["asana"]["asked"] == ["Q-123456"]
+
+
+def test_asana_that_cannot_be_checked_never_lets_the_email_through(sent):
+    box, calls, _ = sent
+    service._save({"since": "2026-12-02T09:00:00Z", "done": {}, "attempts": {}})
+    box["asana"]["error"] = RuntimeError("Asana request failed: timed out")
+    box["messages"] = [message("Acme" + PA_SUFFIX, received="2026-12-02T10:00:00Z")]
+    for _ in range(service.MAX_ATTEMPTS + 2):  # waiting must not use up the attempts
+        assert service.poll_once()["wait"] == 1
+    assert calls == []
+    state = json.loads(service.STATE_PATH.read_text())
+    assert (state["since"], state["attempts"], state["done"]) == ("2026-12-02T09:00:00Z", {}, {})
+    box["asana"]["error"] = None
+    assert service.poll_once()["sent"] == 1
+    assert len(calls) == 1
+
+
+def test_emails_the_handler_would_reject_skip_the_lookup_but_are_still_posted(sent):
+    box, calls, reply = sent
+    reply["value"] = (422, json.dumps({"detail": "body must contain exactly one quote number matching Q-XXXXXX"}))
+    box["messages"] = [message("Acme" + PA_SUFFIX, body="Q-123456 and Q-654321")]
+    assert service.poll_once()["dropped"] == 1
+    assert box["asana"]["asked"] == []
+    assert len(calls) == 1
+
+
+# --- refused credentials are not the email's fault ---
+
+
+@pytest.mark.parametrize("status", [401, 403])
+def test_refused_credentials_wait_instead_of_dropping_the_email(sent, status):
+    box, calls, reply = sent
+    service._save({"since": "2026-12-02T09:00:00Z", "done": {}, "attempts": {}})
+    reply["value"] = (status, "{}")
+    box["messages"] = [message("Acme" + PA_SUFFIX, received="2026-12-02T10:00:00Z")]
+    for _ in range(service.MAX_ATTEMPTS + 2):
+        assert service.poll_once()["wait"] == 1
+    state = json.loads(service.STATE_PATH.read_text())
+    assert (state["since"], state["attempts"], state["done"]) == ("2026-12-02T09:00:00Z", {}, {})
+    reply["value"] = (200, "{}")  # permission fixed
+    assert service.poll_once()["sent"] == 1
+
+
+# --- a poller with no saved state (a Cloud Run job) can look back instead of starting at now ---
+
+
+def test_lookback_minutes_move_the_first_start_back(sent, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    box, _, _ = sent
+    monkeypatch.setenv("MAILBOX_LOOKBACK_MINUTES", "8")  # every 5 minutes plus a 3-minute overlap
+    service.poll_once()
+    start = datetime.strptime(box["since"][0], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    expected = datetime.now(timezone.utc) - timedelta(minutes=8)
+    assert abs((start - expected).total_seconds()) < 30
+
+
+def test_lookback_is_ignored_once_a_saved_watermark_exists(sent, monkeypatch):
+    box, _, _ = sent
+    service._save({"since": "2026-12-02T09:00:00Z", "done": {}, "attempts": {}})
+    monkeypatch.setenv("MAILBOX_LOOKBACK_MINUTES", "8")
+    service.poll_once()
+    assert box["since"] == ["2026-12-02T09:00:00Z"]
+
+
+def test_state_file_location_can_be_moved(monkeypatch, tmp_path):
+    import importlib.util
+
+    monkeypatch.setenv("MAILBOX_STATE_FILE", str(tmp_path / "elsewhere.json"))
+    spec = importlib.util.spec_from_file_location("mailbox_fresh", service.__file__)
+    fresh = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(fresh)  # a separate copy, so the real module and its patches are untouched
+    assert fresh.STATE_PATH == tmp_path / "elsewhere.json"
+
+
+# --- Google identity token for a private Cloud Run service ---
+
+
+class _Reply:
+    def __init__(self, status, text):
+        self.status, self.text = status, text
+
+    def read(self):
+        return self.text.encode()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+def _fake_urlopen(monkeypatch, metadata_ok=True):
+    seen = []
+
+    def urlopen(request, **kwargs):
+        seen.append(request)
+        if "metadata.google.internal" in request.full_url:
+            if not metadata_ok:
+                raise service.urllib.error.URLError("no metadata server")
+            return _Reply(200, "ID-TOKEN\n")
+        return _Reply(200, "{}")
+
+    monkeypatch.setattr(service.urllib.request, "urlopen", urlopen)
+    return seen
+
+
+def _headers(request):
+    return {name.lower(): value for name, value in request.header_items()}
+
+
+def test_https_target_gets_a_google_identity_token_for_its_own_address(monkeypatch):
+    monkeypatch.setenv("PURCHASE_ACK_URL", "https://deal-review-agent-1.asia-south1.run.app/purchase-acknowledge")
+    seen = _fake_urlopen(monkeypatch)
+    assert service._post("s", "b")[0] == 200
+    metadata, post = seen
+    assert "audience=https%3A%2F%2Fdeal-review-agent-1.asia-south1.run.app" in metadata.full_url
+    assert _headers(metadata)["metadata-flavor"] == "Google"
+    assert _headers(post)["authorization"] == "Bearer ID-TOKEN"
+    assert json.loads(post.data) == {"subject": "s", "body": "b"}
+
+
+def test_local_http_target_sends_no_token_and_never_asks_google(monkeypatch):
+    monkeypatch.setenv("PURCHASE_ACK_URL", "http://127.0.0.1:3000/purchase-acknowledge")
+    seen = _fake_urlopen(monkeypatch)
+    assert service._post("s", "b")[0] == 200
+    assert len(seen) == 1
+    assert "authorization" not in _headers(seen[0])
+
+
+def test_https_target_off_google_cloud_still_posts_without_a_token(monkeypatch):
+    monkeypatch.setenv("PURCHASE_ACK_URL", "https://example.run.app/purchase-acknowledge")
+    seen = _fake_urlopen(monkeypatch, metadata_ok=False)
+    assert service._post("s", "b")[0] == 200
+    assert "authorization" not in _headers(seen[-1])
