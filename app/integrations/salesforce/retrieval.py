@@ -1,9 +1,7 @@
-"""Find a quote's PDFs in Salesforce and save them to downloaded_docs."""
+"""Find a quote's PDFs in Salesforce and download them into memory. Nothing is written to disk."""
 
 import asyncio
-from pathlib import Path
 
-from app.config import DOWNLOAD_DIR
 from app.core.env import load_env
 from app.core.log import audit
 
@@ -15,18 +13,22 @@ from .documents import (
     is_agreement_name,
     link_document,
     matching_kinds,
-    save_pdfs,
+    pdf_names,
 )
 from .soql import agreements_query, content_links_query, quote_id, quote_query
 
 
 async def retrieve_documents(quote, verbose=False):
-    """Find the quote PDFs and save them in downloaded_docs."""
+    """Find the quote PDFs and download them. Returns (report, files).
+
+    `report` is JSON-safe and describes what was found. `files` maps each file name to its PDF
+    bytes, held in memory only so the caller can upload them; nothing is saved on this server.
+    """
     load_env()
     quote = quote_id(quote)
     audit("PDF retrieval: started for quote %s", quote)
     log(verbose, "Quote " + quote)
-    log(verbose, "Directory " + str(DOWNLOAD_DIR.resolve()))
+    files: dict[str, bytes] = {}
     report = {
         "status": "error",
         "quote_number": quote,
@@ -36,18 +38,18 @@ async def retrieve_documents(quote, verbose=False):
     if not quotes:
         report["error_message"] = f"Quote {quote} was not found."
         log(verbose, report["error_message"])
-        return report
+        return report, files
     if len(quotes) > 1:
         report["error_message"] = f"Quote {quote} matched multiple Salesforce records."
         log(verbose, report["error_message"])
-        return report
+        return report, files
     quote_record_id = str(quotes[0].get("Id") or quotes[0].get("id") or "")
     account_id = str(quotes[0].get("SBQQ__Account__c") or "")
     report["account_name"] = str((quotes[0].get("SBQQ__Account__r") or {}).get("Name") or "")
     if not quote_record_id:
         report["error_message"] = "Salesforce quote record has no Id."
         log(verbose, report["error_message"])
-        return report
+        return report, files
     quote_links = await asyncio.to_thread(rest_query, content_links_query(quote_record_id), verbose, pdf_access_token)
     for record in quote_links:
         document = link_document(record)
@@ -130,48 +132,48 @@ async def retrieve_documents(quote, verbose=False):
             continue
         ready.append((kind, {**document, "data": downloaded}))
     if ready:
-        to_save = []
-        saved_versions = set()
+        distinct = []
+        seen_ready = set()
         for _, document in ready:
-            if document["version_id"] in saved_versions:
+            if document["version_id"] in seen_ready:
                 continue
-            saved_versions.add(document["version_id"])
-            to_save.append(document)
-        paths = save_pdfs(quote, to_save)
-        path_by_version = {
-            document["version_id"]: path for document, path in zip(to_save, paths)
-        }
-        report["directory"] = str(DOWNLOAD_DIR.resolve())
-        report["files"] = paths
+            seen_ready.add(document["version_id"])
+            distinct.append(document)
+        names = pdf_names(quote, distinct)
+        name_by_version = {document["version_id"]: name for document, name in zip(distinct, names)}
+        files.update({name: document["data"] for document, name in zip(distinct, names)})
+        report["files"] = list(files)
         found = {kind: [] for kind in DOCUMENT_KINDS}
         for kind, document in ready:
-            path = path_by_version[document["version_id"]]
-            found[kind].append((document, path))
-            log(verbose, f"Saved {kind}: {path}")
-            audit("PDF retrieval: saved %s as %s", kind, Path(path).name)
+            name = name_by_version[document["version_id"]]
+            found[kind].append((document, name))
+            log(verbose, f"Downloaded {kind}: {name}")
+            audit("PDF retrieval: downloaded %s as %s", kind, name)
         for kind, items in found.items():
             if not items:
                 if kind in errors:
                     report["documents"][kind] = {"status": "error", "error_message": errors[kind]}
                 continue
             if len(items) == 1:
-                document, path = items[0]
+                document, name = items[0]
                 report["documents"][kind] = {
                     "status": "found",
                     "title": document["title"],
-                    "path": path,
+                    "file": name,
                 }
             else:
                 report["documents"][kind] = {
                     "status": "found",
                     "titles": [document["title"] for document, _ in items],
-                    "paths": [path for _, path in items],
+                    "files": [name for _, name in items],
                 }
         found_kinds = {kind for kind, items in found.items() if items}
         report["status"] = "success" if found_kinds == set(DOCUMENT_KINDS) else "partial"
         audit("PDF retrieval: finished with status %s", report["status"])
-        return report
+        return report, files
+    for kind, message in errors.items():  # a failed download is not the same as a missing document
+        report["documents"][kind] = {"status": "error", "error_message": message}
     report["error_message"] = "No requested PDFs were retrieved."
     audit("PDF retrieval: no requested PDFs were retrieved", level="error")
     log(verbose, report["error_message"])
-    return report
+    return report, files

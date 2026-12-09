@@ -3,6 +3,7 @@
 Usage: python -m scripts.screenshot_probe Q-127182
 """
 
+import io
 import shutil
 import sys
 import tempfile
@@ -49,7 +50,7 @@ def probe(quote):
 def main(quote):
     fits = probe(quote)
     shot = capture(quote)
-    print("screenshot:", shot["path"], Image.open(shot["path"]).size)
+    print("screenshot size:", Image.open(io.BytesIO(shot["png"])).size)
     raise SystemExit(0 if fits else 1)
 
 

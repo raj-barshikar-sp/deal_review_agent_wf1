@@ -1,12 +1,7 @@
-"""Classify, choose, and save the PDFs attached to a quote."""
+"""Classify and choose the PDFs attached to a quote, and name them."""
 
-import os
 import re
-import tempfile
 from pathlib import PurePosixPath
-
-from app.config import DOWNLOAD_DIR
-from app.core.limits import prune_old_files
 
 from .constants import DOCUMENT_KINDS
 
@@ -91,13 +86,13 @@ def safe_file_name(title, extension):
     return base
 
 
-def save_pdfs(quote, documents):
-    """Write each PDF into downloaded_docs next to this file."""
-    folder = DOWNLOAD_DIR.resolve()
-    folder.mkdir(parents=True, exist_ok=True)
-    prune_old_files(folder)
+def pdf_names(quote, documents):
+    """A file name for each document, 'Q-123456 <title>.pdf', unique within the quote.
+
+    Nothing is written to disk: the PDFs stay in memory until they are uploaded to SharePoint.
+    """
     used_names = set()
-    saved = []
+    names = []
     for document in documents:
         name = quote + " " + safe_file_name(document["title"], document["extension"])
         stem = name[:-4]
@@ -107,13 +102,5 @@ def save_pdfs(quote, documents):
             candidate = f"{stem} ({number}).pdf"
             number += 1
         used_names.add(candidate.lower())
-        path = (folder / candidate).resolve()
-        if path.parent != folder:
-            raise ValueError("Refusing to write outside downloaded_docs.")
-        # Write then rename so a concurrent request never sees half a file.
-        handle, temp_name = tempfile.mkstemp(dir=folder, suffix=".part")
-        with os.fdopen(handle, "wb") as temp:
-            temp.write(document["data"])
-        os.replace(temp_name, path)
-        saved.append(str(path))
-    return saved
+        names.append(candidate)
+    return names

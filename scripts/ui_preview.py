@@ -4,18 +4,28 @@ Usage: python -m scripts.ui_preview [out_dir]
 Shows the quote-lines pane before the call, mid-flight (animation), and after the reply.
 """
 
+import base64
+import io
 import json
 import sys
 import tempfile
 import time
 from pathlib import Path
 
+from PIL import Image
+
 from app.config import STATIC_DIR
 from app.integrations.salesforce.screenshot.browser import start_chrome
 
+def _png_base64() -> str:
+    out = io.BytesIO()
+    Image.new("RGB", (1200, 240), (235, 240, 250)).save(out, "PNG")
+    return base64.b64encode(out.getvalue()).decode()
+
+
 QUOTE_REPLY = {
-    "quote_number": "Q-127182", "record_count": 5, "records": [{"Name": "QL-1"}] * 5, "screenshot_path": "/s.png",
-    "screenshot_taken_at": "2026-11-24 19:13:41 +0530", "screenshot_png_base64": "",
+    "quote_number": "Q-127182", "record_count": 5, "records": [{"Name": "QL-1"}] * 5,
+    "screenshot_taken_at": "2026-11-24 19:13:41 +0530", "screenshot_png_base64": _png_base64(),
     "drs": {"status": "updated", "file": "DRS - 11.24.2026 - Fidelity Investments (03.2026).xlsx", "url": "https://sailpoint.sharepoint.com/drs"},
 }
 QUOTE_FAILED = {"detail": {"error": "Screenshot failed (ref abc)", "quote_number": "Q-127182", "record_count": 5, "records": [{"Name": "QL-1"}] * 5}}

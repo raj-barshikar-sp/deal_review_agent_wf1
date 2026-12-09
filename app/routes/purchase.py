@@ -24,13 +24,14 @@ async def purchase_acknowledge(email: Email) -> CreatedPurchaseTask:
         logger.info("purchase-acknowledge rejected: %s", clean(exc))
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     audit("Purchase acknowledgement received: quote %s, customer %s", task.quote_number, clean(task.task_name))
-    created, documents = await asyncio.gather(
+    created, retrieved = await asyncio.gather(
         asyncio.to_thread(asana.create_task, task),
         retrieve_documents(task.quote_number, verbose=True),
         return_exceptions=True,
     )
-    if isinstance(documents, Exception):
-        message = public_error(documents, "Salesforce document retrieval failed")
+    files: dict[str, bytes] = {}  # the PDFs live in memory only, until they are uploaded below
+    if isinstance(retrieved, Exception):
+        message = public_error(retrieved, "Salesforce document retrieval failed")
         documents = {
             "status": "error",
             "error_message": message,
@@ -40,6 +41,7 @@ async def purchase_acknowledge(email: Email) -> CreatedPurchaseTask:
             },
         }
     else:
+        documents, files = retrieved
         parts = " ".join(
             f"{kind}={item.get('status')}"
             for kind, item in (documents.get("documents") or {}).items()
@@ -49,7 +51,8 @@ async def purchase_acknowledge(email: Email) -> CreatedPurchaseTask:
             "purchase-acknowledge %s documents=%s %s %s",
             task.quote_number, documents.get("status"), parts, clean(error),
         )
-    documents["sharepoint"] = await _upload(documents)
+    documents["sharepoint"] = await _upload(documents, files)
+    files.clear()
     audit("Purchase acknowledgement: SharePoint upload %s", documents["sharepoint"].get("status"))
     if isinstance(created, Exception):
         status = created.status if isinstance(created, asana.AsanaError) else 502
@@ -65,16 +68,17 @@ async def purchase_acknowledge(email: Email) -> CreatedPurchaseTask:
     )
 
 
-async def _upload(documents: dict) -> dict:
-    """Copy the downloaded PDFs to SharePoint. Never fails the request: report the outcome."""
-    files = documents.get("files") or []
+async def _upload(documents: dict, files: dict[str, bytes]) -> dict:
+    """Send the in-memory PDFs to SharePoint. Never fails the request: report the outcome."""
     customer = documents.get("account_name") or ""
     if not sharepoint.configured():
-        return {"status": "skipped", "reason": "SharePoint is not configured"}
+        return {"status": "skipped", "reason": "SharePoint is not configured, so the PDFs were not kept"}
     if not files or not customer:
         return {"status": "skipped", "reason": "no files or no account name"}
     try:
         result = await asyncio.to_thread(sharepoint.upload_deal_documents, customer, files)
     except Exception as exc:  # noqa: BLE001 - report, don't lose the Asana task
         return {"status": "error", "error_message": public_error(exc, "SharePoint upload failed")}
-    return {"status": "uploaded", **result}
+    if not result.get("files"):
+        return {"status": "error", "error_message": "SharePoint upload failed for every file", **result}
+    return {"status": "partial" if result.get("failed") else "uploaded", **result}
