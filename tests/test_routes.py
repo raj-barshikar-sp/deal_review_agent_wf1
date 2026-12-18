@@ -39,7 +39,7 @@ def test_purchase_uploads_the_pdfs_from_memory(monkeypatch):
     seen = {}
 
     class Created:
-        gid, url = "123", "https://app.asana.com/0/1/123"
+        key, url = "TDRT-123", "https://x.atlassian.net/browse/TDRT-123"
 
     report = {
         "status": "partial",
@@ -56,7 +56,7 @@ def test_purchase_uploads_the_pdfs_from_memory(monkeypatch):
         seen.update(customer=customer, files=dict(files))
         return {"folder": "f", "folder_url": "https://sp/f", "files": {name: "https://sp/" + name for name in files}, "failed": []}
 
-    monkeypatch.setattr(purchase.asana, "create_task", lambda task: Created())
+    monkeypatch.setattr(purchase.jira, "create_task", lambda task: Created())
     monkeypatch.setattr(purchase, "retrieve_documents", retrieve)
     monkeypatch.setattr(purchase.sharepoint, "configured", lambda: True)
     monkeypatch.setattr(purchase.sharepoint, "upload_deal_documents", upload)
@@ -68,18 +68,18 @@ def test_purchase_uploads_the_pdfs_from_memory(monkeypatch):
     assert status == 200
     assert seen == {"customer": "Acme", "files": {"Q-123456 Purchase Order.pdf": PDF}}
     assert data["documents"]["sharepoint"]["status"] == "uploaded"
-    assert data["asana_gid"] == "123"
+    assert data["jira_key"] == "TDRT-123"
     assert PDF.decode() not in body.decode()  # file contents are never in the response
 
 
 def test_purchase_still_creates_the_task_when_salesforce_fails(monkeypatch):
     class Created:
-        gid, url = "9", "https://app.asana.com/0/1/9"
+        key, url = "TDRT-9", "https://x.atlassian.net/browse/TDRT-9"
 
     async def retrieve(quote, verbose=False):
         raise RuntimeError("Salesforce request failed: timed out")
 
-    monkeypatch.setattr(purchase.asana, "create_task", lambda task: Created())
+    monkeypatch.setattr(purchase.jira, "create_task", lambda task: Created())
     monkeypatch.setattr(purchase, "retrieve_documents", retrieve)
     monkeypatch.setattr(purchase.sharepoint, "configured", lambda: True)
     status, _, body = post_json(

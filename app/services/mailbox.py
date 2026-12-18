@@ -1,7 +1,7 @@
 """Classify shared-mailbox mail and forward purchase acknowledgements to /purchase-acknowledge.
 
-The handler itself is untouched and not idempotent (every call creates an Asana task), so this
-module guards against duplicates twice: it asks Asana whether the quote already has a task, and it
+The handler itself is untouched and not idempotent (every call creates a Jira issue), so this
+module guards against duplicates twice: it asks Jira whether the quote already has an issue, and it
 remembers what it has sent in mailbox_state.json.
 """
 
@@ -17,7 +17,7 @@ from app.core.env import setting
 from app.core.http import ssl_context
 from app.core.log import audit, clean
 from app.integrations import mailbox
-from app.integrations.asana.lookup import find_task_by_quote
+from app.integrations.jira.lookup import find_task_by_quote
 from app.services.purchase import PA_SUFFIX, QUOTE_IN_BODY
 
 # MAILBOX_STATE_FILE moves it somewhere writable, such as /tmp in a container whose app folder is read-only.
@@ -58,7 +58,7 @@ def _first_run_start() -> str:
     """Where a poller with no saved state starts: now, or MAILBOX_LOOKBACK_MINUTES ago.
 
     A Cloud Run job has no saved state between runs, so it sets a lookback of its schedule interval
-    plus an overlap (every 5 minutes with a 3-minute overlap is 8), and relies on the Asana check to
+    plus an overlap (every 5 minutes with a 3-minute overlap is 8), and relies on the Jira check to
     skip what an earlier run already handled.
     """
     minutes = float(setting("MAILBOX_LOOKBACK_MINUTES") or 0)
@@ -131,8 +131,8 @@ def _detail(text: str) -> str:
 def _deliver(message: dict) -> str:
     """What happened to one purchase acknowledgement.
 
-    'sent' and 'skipped' (the quote already has an Asana task) and 'dropped' (the handler rejected
-    it for good) are final. 'retry' counts towards MAX_ATTEMPTS. 'wait' does not: Asana could not be
+    'sent' and 'skipped' (the quote already has a Jira issue) and 'dropped' (the handler rejected
+    it for good) are final. 'retry' counts towards MAX_ATTEMPTS. 'wait' does not: Jira could not be
     checked, or the server refused our credentials. Neither is the email's fault, so it must not be
     given up on.
     """
@@ -144,15 +144,15 @@ def _deliver(message: dict) -> str:
         try:
             existing = find_task_by_quote(quote)
         except Exception as exc:  # noqa: BLE001 - never post without having checked
-            audit("Mailbox: %s - could not check Asana for %s (%s), will try again", label, quote, clean(exc, 150), level="error")
+            audit("Mailbox: %s - could not check Jira for %s (%s), will try again", label, quote, clean(exc, 150), level="error")
             return "wait"
         if existing:
-            audit("Mailbox: %s - Asana task %s already exists for %s, skipped", label, existing.get("gid"), quote)
+            audit("Mailbox: %s - Jira issue %s already exists for %s, skipped", label, existing.get("key"), quote)
             return "skipped"
     try:
         reply = _post(subject, body)
     except TimeoutError:
-        audit("Mailbox: %s - no answer from the server in time; not retried, check Asana before resending", label, level="error")
+        audit("Mailbox: %s - no answer from the server in time; not retried, check Jira before resending", label, level="error")
         return "dropped"
     if reply is None:
         audit("Mailbox: %s - server unreachable at %s, will retry", label, target_url(), level="warning")

@@ -56,14 +56,14 @@ def sent(monkeypatch, tmp_path):
         calls.append({"subject": subject, "body": body})
         return reply["value"]
 
-    asana = {"found": None, "error": None, "asked": []}
-    box["asana"] = asana
+    jira = {"found": None, "error": None, "asked": []}
+    box["jira"] = jira
 
     def lookup(quote):
-        asana["asked"].append(quote)
-        if asana["error"]:
-            raise asana["error"]
-        return asana["found"]
+        jira["asked"].append(quote)
+        if jira["error"]:
+            raise jira["error"]
+        return jira["found"]
 
     monkeypatch.setattr(service.mailbox, "inbox_messages_since", inbox)
     monkeypatch.setattr(service, "_post", post)
@@ -187,7 +187,7 @@ def test_post_over_real_http(monkeypatch):
     assert service._post("ok", "x") is None  # nothing listening any more
 
 
-# --- Asana check: never create a second task for a quote that already has one ---
+# --- Jira check: never create a second task for a quote that already has one ---
 
 
 def test_quote_in_finds_exactly_one_quote():
@@ -198,29 +198,29 @@ def test_quote_in_finds_exactly_one_quote():
     assert service.quote_in("Q-1234567") is None
 
 
-def test_existing_asana_task_means_nothing_is_sent(sent):
+def test_existing_jira_issue_means_nothing_is_sent(sent):
     box, calls, _ = sent
-    box["asana"]["found"] = {"gid": "99", "name": "Acme"}
+    box["jira"]["found"] = {"key": "TDRT-99", "name": "Acme"}
     box["messages"] = [message("Acme" + PA_SUFFIX)]
     counts = service.poll_once()
     assert (counts["matched"], counts["skipped"], counts["sent"]) == (1, 1, 0)
-    assert box["asana"]["asked"] == ["Q-123456"]
+    assert box["jira"]["asked"] == ["Q-123456"]
     assert calls == []
-    service.poll_once()  # recorded as done, so Asana is not asked again
-    assert box["asana"]["asked"] == ["Q-123456"]
+    service.poll_once()  # recorded as done, so Jira is not asked again
+    assert box["jira"]["asked"] == ["Q-123456"]
 
 
-def test_asana_that_cannot_be_checked_never_lets_the_email_through(sent):
+def test_jira_that_cannot_be_checked_never_lets_the_email_through(sent):
     box, calls, _ = sent
     service._save({"since": "2026-12-02T09:00:00Z", "done": {}, "attempts": {}})
-    box["asana"]["error"] = RuntimeError("Asana request failed: timed out")
+    box["jira"]["error"] = RuntimeError("Jira request failed: timed out")
     box["messages"] = [message("Acme" + PA_SUFFIX, received="2026-12-02T10:00:00Z")]
     for _ in range(service.MAX_ATTEMPTS + 2):  # waiting must not use up the attempts
         assert service.poll_once()["wait"] == 1
     assert calls == []
     state = json.loads(service.STATE_PATH.read_text())
     assert (state["since"], state["attempts"], state["done"]) == ("2026-12-02T09:00:00Z", {}, {})
-    box["asana"]["error"] = None
+    box["jira"]["error"] = None
     assert service.poll_once()["sent"] == 1
     assert len(calls) == 1
 
@@ -230,7 +230,7 @@ def test_emails_the_handler_would_reject_skip_the_lookup_but_are_still_posted(se
     reply["value"] = (422, json.dumps({"detail": "body must contain exactly one quote number matching Q-XXXXXX"}))
     box["messages"] = [message("Acme" + PA_SUFFIX, body="Q-123456 and Q-654321")]
     assert service.poll_once()["dropped"] == 1
-    assert box["asana"]["asked"] == []
+    assert box["jira"]["asked"] == []
     assert len(calls) == 1
 
 

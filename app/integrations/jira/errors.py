@@ -1,7 +1,7 @@
-"""Asana integration errors."""
+"""Jira integration errors."""
 
 
-class AsanaError(Exception):
+class JiraError(Exception):
     def __init__(self, message: str, status: int = 502):
         super().__init__(message)
         self.status = status

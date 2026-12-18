@@ -1,4 +1,4 @@
-"""Purchase acknowledgement: Asana task plus quote PDFs."""
+"""Purchase acknowledgement: Jira issue plus quote PDFs."""
 
 import asyncio
 
@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from app.core.limits import RateLimit
 from app.core.log import audit, clean, logger, public_error
-from app.integrations import asana, sharepoint
+from app.integrations import jira, sharepoint
 from app.integrations.salesforce import DOCUMENT_KINDS, retrieve_documents
 from app.schemas import CreatedPurchaseTask, Email
 from app.services.purchase import extract_purchase
@@ -25,7 +25,7 @@ async def purchase_acknowledge(email: Email) -> CreatedPurchaseTask:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     audit("Purchase acknowledgement received: quote %s, customer %s", task.quote_number, clean(task.task_name))
     created, retrieved = await asyncio.gather(
-        asyncio.to_thread(asana.create_task, task),
+        asyncio.to_thread(jira.create_task, task),
         retrieve_documents(task.quote_number, verbose=True),
         return_exceptions=True,
     )
@@ -55,15 +55,15 @@ async def purchase_acknowledge(email: Email) -> CreatedPurchaseTask:
     files.clear()
     audit("Purchase acknowledgement: SharePoint upload %s", documents["sharepoint"].get("status"))
     if isinstance(created, Exception):
-        status = created.status if isinstance(created, asana.AsanaError) else 502
+        status = created.status if isinstance(created, jira.JiraError) else 502
         raise HTTPException(
             status_code=status,
-            detail={"error": public_error(created, "Asana task creation failed"), "documents": documents},
+            detail={"error": public_error(created, "Jira issue creation failed"), "documents": documents},
         )
     return CreatedPurchaseTask(
         **task.model_dump(),
-        asana_gid=created.gid,
-        asana_url=created.url,
+        jira_key=created.key,
+        jira_url=created.url,
         documents=documents,
     )
 
@@ -77,7 +77,7 @@ async def _upload(documents: dict, files: dict[str, bytes]) -> dict:
         return {"status": "skipped", "reason": "no files or no account name"}
     try:
         result = await asyncio.to_thread(sharepoint.upload_deal_documents, customer, files)
-    except Exception as exc:  # noqa: BLE001 - report, don't lose the Asana task
+    except Exception as exc:  # noqa: BLE001 - report, don't lose the Jira issue
         return {"status": "error", "error_message": public_error(exc, "SharePoint upload failed")}
     if not result.get("files"):
         return {"status": "error", "error_message": "SharePoint upload failed for every file", **result}

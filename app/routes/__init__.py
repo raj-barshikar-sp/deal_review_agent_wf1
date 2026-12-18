@@ -4,12 +4,12 @@ import os
 
 from fastapi import APIRouter
 
-from . import asana, pages, purchase, quote_lines, screenshot
+from . import pages, purchase, quote_lines, screenshot
 
 ROLES = {
-    "frontend": (pages, asana, purchase, quote_lines),
+    "frontend": (pages, purchase, quote_lines),
     "screenshot": (screenshot,),
-    "all": (pages, asana, purchase, quote_lines, screenshot),
+    "all": (pages, purchase, quote_lines, screenshot),
 }
 
 router = APIRouter()

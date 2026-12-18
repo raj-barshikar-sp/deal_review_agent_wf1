@@ -29,8 +29,8 @@ class PurchaseTask(BaseModel):
 
 
 class CreatedPurchaseTask(PurchaseTask):
-    asana_gid: str
-    asana_url: str
+    jira_key: str
+    jira_url: str
     documents: dict
 
 
